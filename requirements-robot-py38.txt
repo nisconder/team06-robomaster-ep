@@ -1,0 +1,5 @@
+# 原厂0.1.1.68在PyPI提供Windows x64 CPython3.8 wheel；新Python不可直接假定可装。
+# 优先在课程已能连接EP的SDK环境使用；本文件供原厂Python3.8环境复现。
+robomaster==0.1.1.68
+numpy==1.24.4
+opencv-contrib-python==4.10.0.84

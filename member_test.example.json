@@ -1,0 +1,14 @@
+{
+  "team_id": "06",
+  "conn_type": "ap",
+  "hardware_profile": "stock_ep",
+  "tof_auto_front": true,
+  "line_source": "local",
+  "marker_source": "local",
+  "traffic_mode": "external",
+  "external_light_release": "red_removed",
+  "axes_verified": false,
+  "tof_mounts": {},
+  "fixed_light_template_dir": "",
+  "output_dir": "member_runs"
+}
