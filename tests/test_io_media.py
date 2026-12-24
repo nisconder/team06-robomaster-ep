@@ -317,6 +317,41 @@ class MediaTests(unittest.TestCase):
         self.assertTrue(events[-1]["utc"].endswith("+00:00"))
         self.assertEqual(events[-1]["event"], "test_event")
 
+    def test_replay_retry_after_invalid_event_starts_with_a_clean_timeline(self):
+        manifest = Path(self.temp.name) / "replay.json"
+        replay = ReplayMediaService(self.cfg, manifest, self.temp.name, clock=self.clock, cv2_module=self.cv2)
+        self.addCleanup(replay.close)
+        manifest.write_text(json.dumps({"frames": [{"t": 0, "image": "bad.png", "frame_id": 8}],
+                                        "events": [{"t": 1, "event": "old"}, {"t": 0}]}))
+        with self.assertRaisesRegex(ValueError, "BAD_REPLAY_EVENT_ORDER"):
+            replay.start(None, "bad")
+        manifest.write_text(json.dumps({"frames": [{"t": 0, "image": "ok.png", "frame_id": 1}]}))
+        replay.start(None, "retry")
+        self.assertEqual(replay.latest(0.3).frame_id, 1)
+        self.clock.now += 1
+        self.assertEqual(replay.poll_events(), ())
+        self.assertTrue(replay.ended)
+
+    def test_replay_rejects_boolean_ids_before_starting(self):
+        manifest = Path(self.temp.name) / "replay.json"
+        manifest.write_text(json.dumps({"frames": [{"t": 0, "image": "a.png", "frame_id": True}]}))
+        replay = ReplayMediaService(self.cfg, manifest, self.temp.name, clock=self.clock, cv2_module=self.cv2)
+        self.addCleanup(replay.close)
+        with self.assertRaisesRegex(ValueError, "BAD_REPLAY_FRAME_ORDER"):
+            replay.start(None, "bad-id")
+
+    def test_replay_schedules_numeric_text_without_rewriting_the_event(self):
+        manifest = Path(self.temp.name) / "replay.json"
+        event = {"t": "0.5", "event": "red_stop"}
+        manifest.write_text(json.dumps({"frames": [{"t": 0, "image": "a.png"}], "events": [event]}))
+        replay = ReplayMediaService(self.cfg, manifest, self.temp.name, clock=self.clock, cv2_module=self.cv2)
+        self.addCleanup(replay.close)
+        replay.start(None, "string-time")
+        self.assertEqual(replay.poll_events(), ())
+        self.clock.now += 0.5
+        self.assertEqual(replay.poll_events(), (event,))
+        self.assertEqual(replay.poll_events(), ())
+
     def test_replay_retains_timing_and_events(self):
         manifest = Path(self.temp.name) / "replay.json"
         manifest.write_text(json.dumps({"frames": [{"t": 0, "image": "a.png", "frame_id": 4},
@@ -327,6 +362,8 @@ class MediaTests(unittest.TestCase):
         self.addCleanup(replay.close)
         self.assertEqual(replay.latest(0.3).frame_id, 4)
         self.clock.now += 0.5
+        with self.assertRaisesRegex(RuntimeError, "MEDIA_ALREADY_STARTED_OR_CLOSED"):
+            replay.start(None, "duplicate")
         self.assertIsNone(replay.latest(0.3))
         self.assertEqual(replay.poll_events()[0]["event"], "red_stop")
         self.assertEqual(replay.poll_events(), ())
