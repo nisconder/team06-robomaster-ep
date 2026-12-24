@@ -73,11 +73,14 @@ class MediaService:
             self._cv2_module = cv2
         return self._cv2_module
 
-    def start(self, camera, run_id: str) -> None:
+    def _check_start(self, run_id):
         if self._active or self._closed:
             raise RuntimeError("MEDIA_ALREADY_STARTED_OR_CLOSED")
         if not isinstance(run_id, str) or not run_id:
             raise ValueError("BAD_RUN_ID")
+
+    def start(self, camera, run_id: str) -> None:
+        self._check_start(run_id)
         self._run_id = run_id
         self._run_dir = self.output_dir / _safe_component(run_id)
         self._run_dir.mkdir(parents=True, exist_ok=True)
@@ -365,24 +368,29 @@ class ReplayMediaService(MediaService):
     def start(self, camera, run_id: str) -> None:
         if camera is not None:
             raise ValueError("REPLAY_CAMERA_MUST_BE_NONE")
+        self._check_start(run_id)
         data = json.loads(self.manifest_path.read_text(encoding="utf-8-sig"))
+        # 清单可能在中途校验失败。先在局部构建完整时间线，避免重试时混入旧帧。
+        frames = []
         previous_t, previous_id = -1.0, -1
         for i, item in enumerate(data.get("frames", [])):
             t, fid = float(item["t"]), item.get("frame_id", i)
-            if not math.isfinite(t) or t < 0 or t < previous_t or not isinstance(fid, int) or fid <= previous_id:
+            if not math.isfinite(t) or t < 0 or t < previous_t or type(fid) is not int or fid <= previous_id:
                 raise ValueError("BAD_REPLAY_FRAME_ORDER")
             image = self._cv2().imread(str(self.manifest_path.parent / item["image"]))
-            self._frames.append((t, fid, _image_copy(image)))
+            frames.append((t, fid, _image_copy(image)))
             previous_t, previous_id = t, fid
-        if not self._frames:
+        if not frames:
             raise ValueError("REPLAY_HAS_NO_FRAMES")
+        events = []
         previous_t = -1.0
         for item in data.get("events", []):
             t = float(item["t"])
             if not math.isfinite(t) or t < 0 or t < previous_t:
                 raise ValueError("BAD_REPLAY_EVENT_ORDER")
-            self._events.append(copy.deepcopy(item))
+            events.append((t, item))
             previous_t = t
+        self._frames, self._events = frames, events
         self._replay_origin = self._clock()
         super().start(None, run_id)
 
@@ -402,8 +410,8 @@ class ReplayMediaService(MediaService):
     def poll_events(self):
         result = []
         elapsed = self._clock() - self._replay_origin
-        while self._event_index < len(self._events) and self._events[self._event_index]["t"] <= elapsed:
-            result.append(copy.deepcopy(self._events[self._event_index]))
+        while self._event_index < len(self._events) and self._events[self._event_index][0] <= elapsed:
+            result.append(copy.deepcopy(self._events[self._event_index][1]))
             self._event_index += 1
         return tuple(result)
 
